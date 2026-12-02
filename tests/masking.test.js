@@ -152,7 +152,8 @@ describe('photo masking', () => {
     const admin = await makeUser('admin');
     const created = await request(app).post('/api/v1/issues').set(citizen.auth).send({ subcategory: 'Water leak', location: SPOT });
     const id = created.body.issue._id;
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'dispatched' });
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth)
+      .send({ status: 'dispatched', assignedTo: String(dispatcher.user._id) });
 
     const resolved = await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth)
       .field('status', 'resolved').field('note', 'Pipe replaced')

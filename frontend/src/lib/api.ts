@@ -21,7 +21,7 @@ export type User = {
   mustChangePassword?: boolean;
 };
 
-export type StaffRef = { _id: string; name: string; email: string; role: Role };
+export type StaffRef = { _id: string; name: string; email: string; role: Role; region?: string | null };
 
 /** Sent by the API at login and /auth/me. The API enforces the same rules. */
 export type Permissions = {

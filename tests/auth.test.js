@@ -174,7 +174,7 @@ describe('staff management by state', () => {
 
     assert.equal((await request(app).get('/api/v1/users/dispatchers').set(as(citizen))).status, 403);
     const res = await request(app).get('/api/v1/users/dispatchers').set(as(dispatcher));
-    assert.deepEqual(res.body.data.map((u) => u.role).sort(), ['admin', 'dispatcher']);
+    assert.deepEqual(res.body.data.map((u) => u.role), ['dispatcher']);
     assert.ok(res.body.data.every((u) => u.region === 'india/karnataka'));
   });
 

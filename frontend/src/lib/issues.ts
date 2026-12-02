@@ -79,11 +79,10 @@ export const patchIssue = (id: string, body: IssuePatch, photos: File[] = []) =>
 export const fetchIssue = (id: string, signal?: AbortSignal) =>
   api<{ issue: Issue }>(`/issues/${id}`, { signal }).then((r) => r.issue);
 
-/** Body for a status move. Dispatching an unassigned issue assigns it to the actor. */
-export const moveBody = (issue: Issue, status: IssueStatus, actorId?: string, note?: string): IssuePatch => {
+/** Body for a status move. Assignment is selected separately by an admin. */
+export const moveBody = (status: IssueStatus, note?: string): IssuePatch => {
   const body: IssuePatch = { status };
   if (status === "resolved" && note?.trim()) body.note = note.trim();
-  if (status === "dispatched" && !issue.assignedTo && actorId) body.assignedTo = actorId;
   return body;
 };
 

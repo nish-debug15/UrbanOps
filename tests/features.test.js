@@ -50,6 +50,9 @@ const makeUser = async (role = 'citizen', region = 'india/karnataka') => {
 
 const report = (auth, body) => request(app).post('/api/v1/issues').set(auth).send(body);
 const leak = (location = SPOT) => ({ subcategory: 'Water leak', description: 'Pipe burst', location });
+const dispatchAs = (admin, dispatcher, id) =>
+  request(app).patch(`/api/v1/issues/${id}`).set(admin.auth)
+    .send({ status: 'dispatched', assignedTo: String(dispatcher.user._id) });
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32, 2)]);
@@ -231,6 +234,7 @@ describe('resolution notes', () => {
   test('a note is refused unless the issue is being resolved, and is length-limited', async () => {
     const citizen = await makeUser();
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const first = await report(citizen.auth, leak());
     const id = first.body.issue._id;
 
@@ -239,7 +243,7 @@ describe('resolution notes', () => {
     const stored = await Issue.findById(id).lean();
     assert.equal(stored.status, 'open', 'the rejected request changed nothing');
 
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'dispatched' });
+    await dispatchAs(admin, dispatcher, id);
     const long = await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth)
       .send({ status: 'resolved', note: 'x'.repeat(1001) });
     assert.equal(long.status, 400);
@@ -251,13 +255,14 @@ describe('reporter notifications', () => {
     const a = await makeUser();
     const b = await makeUser();
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const first = await report(a.auth, leak());
     const id = first.body.issue._id;
     await request(app).post(`/api/v1/issues/${id}/confirm`).set(b.auth);
     await settle();
     assert.equal(sentMails.length, 0, 'reports and merges do not send email');
 
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'dispatched' });
+    await dispatchAs(admin, dispatcher, id);
     await settle();
     assert.deepEqual(sentMails.map((m) => m.to).sort(), [a.user.email, b.user.email].sort());
     assert.match(sentMails[0].subject, /crew is on it/i);
@@ -276,14 +281,16 @@ describe('reporter notifications', () => {
   test('assignment changes and undoing a dispatch send nothing', async () => {
     const a = await makeUser();
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
+    const replacement = await makeUser('dispatcher');
     const first = await report(a.auth, leak());
     const id = first.body.issue._id;
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'dispatched' });
+    await dispatchAs(admin, dispatcher, id);
     await settle();
     sentMails.length = 0;
 
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ assignedTo: String(dispatcher.user._id) });
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'open' });
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth).send({ assignedTo: String(replacement.user._id) });
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth).send({ status: 'open' });
     await settle();
     assert.equal(sentMails.length, 0);
   });
@@ -345,7 +352,7 @@ describe('photos of the fix', () => {
     const admin = await makeUser('admin');
     const first = await report(citizen.auth, leak());
     const id = first.body.issue._id;
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'dispatched' });
+    await dispatchAs(admin, dispatcher, id);
     return { citizen, dispatcher, admin, id };
   };
 
@@ -612,13 +619,14 @@ describe('events', () => {
   test('status changes carry { from, to } for subscribers; assignments do not', async () => {
     const citizen = await makeUser();
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const first = await report(citizen.auth, leak());
     const seen = [];
     const listener = (issue, meta) => seen.push(meta);
     issueEvents.on('issue:updated', listener);
     try {
-      await request(app).patch(`/api/v1/issues/${first.body.issue._id}`).set(dispatcher.auth).send({ status: 'dispatched' });
-      await request(app).patch(`/api/v1/issues/${first.body.issue._id}`).set(dispatcher.auth).send({ assignedTo: null });
+      await dispatchAs(admin, dispatcher, first.body.issue._id);
+      await request(app).patch(`/api/v1/issues/${first.body.issue._id}`).set(admin.auth).send({ assignedTo: null });
     } finally {
       issueEvents.off('issue:updated', listener);
     }

@@ -325,14 +325,20 @@ function OpsMapScreen() {
           <IssuePanel
             issue={selected}
             staff={staff}
+            canAssign={permissions.canManageStaff}
             busy={busy}
             notice={notice}
             moves={allowedMoves(permissions, selected.status)}
             history={history}
             onClose={() => select(null)}
-            onMove={(status) =>
-              status === "resolved" ? setResolving(true) : applyPatch(selected, moveBody(selected, status, user?._id))
-            }
+            onMove={(status) => {
+              if (status === "dispatched" && selected.assignedTo?.role !== "dispatcher") {
+                setError("Select a dispatcher in the Assigned field before dispatching this issue.");
+                return;
+              }
+              if (status === "resolved") setResolving(true);
+              else applyPatch(selected, moveBody(status));
+            }}
             onAssign={(assignedTo) => applyPatch(selected, { assignedTo })}
             onAddPhotos={(files) => applyPatch(selected, {}, files)}
             onError={setError}
@@ -346,7 +352,7 @@ function OpsMapScreen() {
           busy={busy}
           requirePhoto={user?.role === "dispatcher"}
           onCancel={() => setResolving(false)}
-          onConfirm={(note, photos) => applyPatch(selected, moveBody(selected, "resolved", user?._id, note), photos)}
+          onConfirm={(note, photos) => applyPatch(selected, moveBody("resolved", note), photos)}
         />
       )}
     </>
@@ -356,6 +362,7 @@ function OpsMapScreen() {
 function IssuePanel({
   issue,
   staff,
+  canAssign,
   busy,
   notice,
   moves,
@@ -368,6 +375,7 @@ function IssuePanel({
 }: {
   issue: Issue;
   staff: StaffRef[];
+  canAssign: boolean;
   busy: boolean;
   notice: string | null;
   moves: IssueStatus[];
@@ -456,18 +464,24 @@ function IssuePanel({
         <PhotoStrip images={issue.images} size="large" max={6} />
         {issue.status === "resolved" && <AfterPhotos issue={issue} busy={busy} onAdd={onAddPhotos} onError={onError} size="large" />}
 
-        {issue.status !== "resolved" && (
+        {issue.status !== "resolved" && canAssign && (
           <label className="form-group panel-field">
-            <span>Assigned to</span>
+            <span>Assigned dispatcher</span>
             <select value={issue.assignedTo?._id || ""} disabled={busy} onChange={(e) => onAssign(e.target.value || null)}>
               <option value="">— unassigned —</option>
-              {staff.map((s) => (
+              {staff.filter((s) => s.role === "dispatcher" && (!issue.region || s.region === issue.region)).map((s) => (
                 <option key={s._id} value={s._id}>
-                  {s.name} ({s.role})
+                  {s.name}
                 </option>
               ))}
             </select>
           </label>
+        )}
+        {issue.status !== "resolved" && !canAssign && (
+          <div className="form-group panel-field">
+            <span>Assigned dispatcher</span>
+            <span>{issue.assignedTo?.name || "Not assigned"}</span>
+          </div>
         )}
 
         <div className="panel-actions">
