@@ -35,6 +35,7 @@ services:
       masker:
         condition: service_started
     environment:
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: 5000
       MONGO_URI: mongodb://mongo:27017/urbanops
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:3000}
@@ -43,6 +44,15 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      MAIL_FROM: ${MAIL_FROM:-UrbanOps <no-reply@urbanops.local>}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SEED_SUPERADMIN_EMAIL: ${SEED_SUPERADMIN_EMAIL:-superadmin@urbanops.local}
+      SEED_SUPERADMIN_PASSWORD: ${SEED_SUPERADMIN_PASSWORD:-}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@urbanops.local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_DISPATCHER_EMAIL: ${SEED_DISPATCHER_EMAIL:-dispatcher@urbanops.local}
+      SEED_DISPATCHER_PASSWORD: ${SEED_DISPATCHER_PASSWORD:-}
       MASKING_URL: http://masker:8000
     ports:
       - "5000:5000"

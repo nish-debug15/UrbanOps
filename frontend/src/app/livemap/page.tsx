@@ -344,6 +344,7 @@ function OpsMapScreen() {
         <ResolveDialog
           issue={selected}
           busy={busy}
+          requirePhoto={user?.role === "dispatcher"}
           onCancel={() => setResolving(false)}
           onConfirm={(note, photos) => applyPatch(selected, moveBody(selected, "resolved", user?._id, note), photos)}
         />

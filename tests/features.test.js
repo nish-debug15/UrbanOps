@@ -263,7 +263,9 @@ describe('reporter notifications', () => {
     assert.match(sentMails[0].subject, /crew is on it/i);
 
     sentMails.length = 0;
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'resolved', note: 'Pipe <fixed> & sealed' });
+    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth)
+      .field('status', 'resolved').field('note', 'Pipe <fixed> & sealed')
+      .attach('photos', PNG, { filename: 'after.png', contentType: 'image/png' });
     await settle();
     assert.equal(sentMails.length, 2);
     assert.match(sentMails[0].subject, /^Resolved:/);
@@ -364,11 +366,11 @@ describe('photos of the fix', () => {
 
   test('more photos can be added after it is resolved, up to 6, and it is logged', async () => {
     const { dispatcher, id } = await setup();
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'resolved', note: 'Done' });
+    await patchWithPhotos(dispatcher.auth, id, { status: 'resolved', note: 'Done' }, [PNG]);
 
     const added = await patchWithPhotos(dispatcher.auth, id, {}, [PNG]);
     assert.equal(added.status, 200, JSON.stringify(added.body));
-    assert.equal(added.body.issue.resolutionImages.length, 1);
+    assert.equal(added.body.issue.resolutionImages.length, 2);
     assert.equal(added.body.issue.status, 'resolved');
     assert.equal(added.body.issue.history.at(-1).action, 'photos');
 
@@ -378,7 +380,7 @@ describe('photos of the fix', () => {
     assert.equal(tooMany.status, 400);
     assert.match(tooMany.body.error, /at most 6/);
     assert.equal(fs.readdirSync(UPLOADS).length, before, 'rejected photos are not kept');
-    assert.equal((await Issue.findById(id).lean()).resolutionImages.length, 4);
+    assert.equal((await Issue.findById(id).lean()).resolutionImages.length, 5);
   });
 
   test('photos are refused on an issue that is not resolved, and nothing is stored', async () => {
@@ -392,6 +394,15 @@ describe('photos of the fix', () => {
     const fake = await patchWithPhotos(dispatcher.auth, id, { status: 'resolved' }, [Buffer.from('not an image at all....')]);
     assert.equal(fake.status, 400);
     assert.equal((await Issue.findById(id).lean()).status, 'dispatched', 'a bad photo does not resolve the issue');
+  });
+
+  test('dispatcher cannot resolve without a photo of the completed work', async () => {
+    const { dispatcher, id } = await setup();
+    const res = await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth)
+      .send({ status: 'resolved', note: 'Pipe replaced' });
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, /photo.*required/i);
+    assert.equal((await Issue.findById(id).lean()).status, 'dispatched');
   });
 
   test('reopening removes the photos of the old fix, from the issue and from disk', async () => {
@@ -408,11 +419,11 @@ describe('photos of the fix', () => {
 
   test('citizens cannot add them, and staff of another state cannot either', async () => {
     const { citizen, dispatcher, id } = await setup();
-    await request(app).patch(`/api/v1/issues/${id}`).set(dispatcher.auth).send({ status: 'resolved' });
+    await patchWithPhotos(dispatcher.auth, id, { status: 'resolved', note: 'Done' }, [PNG]);
     const other = await makeUser('dispatcher', 'india/maharashtra');
     assert.equal((await patchWithPhotos(citizen.auth, id, {}, [PNG])).status, 403);
     assert.equal((await patchWithPhotos(other.auth, id, {}, [PNG])).status, 404);
-    assert.equal((await Issue.findById(id).lean()).resolutionImages.length, 0);
+    assert.equal((await Issue.findById(id).lean()).resolutionImages.length, 1);
   });
 });
 

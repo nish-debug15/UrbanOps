@@ -283,6 +283,9 @@ const updateIssue = async (issueId, { status, assignedTo, note, resolutionImages
         allowed: allowedTransitions(actor.role, current.status),
       });
     }
+    if (resolving && actor.role === 'dispatcher' && !resolutionImages.length) {
+      throw new ServiceError(400, 'A photo of the completed work is required before a dispatcher can resolve this issue');
+    }
     set.status = status;
     set.resolvedAt = status === 'resolved' ? now : null;
     // What was done, shown to the people who reported it. Cleared if it is reopened.

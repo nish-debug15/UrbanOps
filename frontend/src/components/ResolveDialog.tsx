@@ -15,11 +15,12 @@ const NOTE_MAX = 1000;
 type Props = {
   issue: Issue;
   busy?: boolean;
+  requirePhoto?: boolean;
   onCancel: () => void;
   onConfirm: (note: string, photos: File[]) => void;
 };
 
-export default function ResolveDialog({ issue, busy, onCancel, onConfirm }: Props) {
+export default function ResolveDialog({ issue, busy, requirePhoto = false, onCancel, onConfirm }: Props) {
   const [note, setNote] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export default function ResolveDialog({ issue, busy, onCancel, onConfirm }: Prop
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (note.trim()) onConfirm(note.trim(), photos);
+    if (note.trim() && (!requirePhoto || photos.length > 0)) onConfirm(note.trim(), photos);
   }
 
   return (
@@ -69,7 +70,9 @@ export default function ResolveDialog({ issue, busy, onCancel, onConfirm }: Prop
         </div>
 
         <div className="form-group">
-          <span id="resolve-photos-label">Photos of the fix (optional, up to {MAX_PHOTOS_PER_UPLOAD})</span>
+          <span id="resolve-photos-label">
+            Photos of the fix ({requirePhoto ? "required" : "optional"}, up to {MAX_PHOTOS_PER_UPLOAD})
+          </span>
           {previews.length > 0 && (
             <ul className="photo-previews">
               {previews.map(({ file, url }, i) => (
@@ -115,7 +118,7 @@ export default function ResolveDialog({ issue, busy, onCancel, onConfirm }: Prop
           <button type="button" className="btn-small secondary" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn-small" disabled={busy || !note.trim()}>
+          <button type="submit" className="btn-small" disabled={busy || !note.trim() || (requirePhoto && photos.length === 0)}>
             {busy ? "Saving…" : closing ? "Close issue" : "Mark resolved ✓"}
           </button>
         </div>

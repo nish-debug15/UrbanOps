@@ -125,6 +125,7 @@ function Board() {
         <ResolveDialog
           issue={resolving}
           busy={busy === resolving._id}
+          requirePhoto={user?.role === "dispatcher"}
           onCancel={() => setResolving(null)}
           onConfirm={(note, photos) => update(resolving, moveBody(resolving, "resolved", user?._id, note), photos)}
         />

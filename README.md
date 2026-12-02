@@ -122,6 +122,31 @@ docker compose up --build                                                    # w
 docker compose run --rm -e NODE_ENV=development api node scripts/seed.js     # first run: demo accounts
 ```
 
+### AWS deployment
+
+Set these values in the EC2 backend `.env`. Replace the API hostname with a DNS
+name that points to the EC2 instance (or load balancer) and has a valid TLS
+certificate; Amplify must use this same HTTPS API URL.
+
+```dotenv
+NODE_ENV=production
+MONGO_URI=mongodb://mongo:27017/urbanops
+CLIENT_ORIGIN=https://urbanops.amplify.app
+APP_URL=https://urbanops.amplify.app
+NEXT_PUBLIC_API_URL=https://api.your-domain.example
+JWT_SECRET=<generate-a-random-secret>
+TRUST_PROXY=1
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_USER=<gmail-address>
+SMTP_PASS=<gmail-app-password>
+MAIL_FROM="UrbanOps <gmail-address>"
+SEED_SUPERADMIN_PASSWORD=<unique-production-password>
+```
+
+Set `NEXT_PUBLIC_API_URL` to the public HTTPS API URL in AWS Amplify, then trigger a rebuild.
+
 `docker-compose.yml` is for local demos. Before running it on a server, put a real `JWT_SECRET` in a `.env` file next to it; the fallback value in the file is public.
 
 ### Tests
