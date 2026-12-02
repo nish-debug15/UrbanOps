@@ -14,3 +14,7 @@ yarn-error.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local report files
+UrbanOps Report.docx
+UrbanOps Report.pdf
