@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The main journey, in order: a citizen reports an issue with a photo, a second
- * citizen joins it, a dispatcher dispatches and resolves it with a note, the
+ * citizen joins it, an admin assigns and dispatches it, the dispatcher resolves it with a note, the
  * citizen sees the outcome, and an admin sees it in analytics.
  */
 
@@ -12,6 +12,7 @@ const CITIZEN_A = { name: "Asha Rao", email: `asha.${STAMP}@e2e.test`, password:
 const CITIZEN_B = { name: "Bilal Khan", email: `bilal.${STAMP}@e2e.test`, password: "citizen-pass-2" };
 const DISPATCHER = { email: "dispatcher@e2e.test", password: "dispatch12345" };
 const ADMIN = { email: "admin@e2e.test", password: "admin12345" };
+const SUPERADMIN = { email: "superadmin@e2e.test", password: "super12345" };
 const NOTE = "Pothole filled and the surface levelled.";
 
 // A real, tiny PNG (1x1 px).
@@ -86,38 +87,59 @@ test("a second citizen is shown the nearby issue and joins it instead of re-repo
   await expect(page.getByText(/2 reports · severity 35/)).toBeVisible();
 });
 
-test("a dispatcher dispatches the issue, then resolves it with a note", async ({ page }) => {
-  await signIn(page, DISPATCHER);
+test("an admin assigns and dispatches the issue for a dispatcher to resolve with a note", async ({ page }) => {
+  await signIn(page, ADMIN);
   await page.goto("/incidents");
 
   const open = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Open" }) });
   const dispatched = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Dispatched" }) });
-  const resolved = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Resolved" }) });
-
   await expect(open.locator(".kanban-card")).toHaveCount(1);
   await expect(open.locator(".kanban-card")).toContainText("2 reports");
   await expect(open.getByAltText("Report photo 1 of 1")).toBeVisible();
 
+  await open.getByLabel("Assigned dispatcher").selectOption({ label: "Dispatcher One" });
   await open.getByRole("button", { name: /Dispatch/ }).click();
   await expect(dispatched.locator(".kanban-card")).toHaveCount(1);
 
-  await dispatched.getByRole("button", { name: /Resolve/ }).click();
+  await signOut(page);
+  await signIn(page, DISPATCHER);
+  await page.goto("/incidents");
+  const assignedDispatched = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Dispatched" }) });
+  const assignedResolved = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Resolved" }) });
+
+  await assignedDispatched.getByRole("button", { name: /Resolve/ }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("button", { name: /Mark resolved/ })).toBeDisabled(); // a note is required
+  await expect(dialog.getByRole("button", { name: /Mark resolved/ })).toBeDisabled(); // a note and proof photo are required
   await dialog.getByLabel("What was done?").fill(NOTE);
   await dialog.locator("#resolve-photos").setInputFiles({ name: "after.png", mimeType: "image/png", buffer: PNG });
   await expect(dialog.getByAltText(/Selected photo 1/)).toBeVisible();
   await dialog.getByRole("button", { name: /Mark resolved/ }).click();
 
   await expect(dialog).toBeHidden();
-  await expect(resolved.locator(".kanban-card")).toHaveCount(1);
-  await expect(resolved).toContainText(NOTE);
+  await expect(assignedResolved.locator(".kanban-card")).toHaveCount(1);
+  await expect(assignedResolved).toContainText(NOTE);
 
   // The photo attached while resolving is on the card, and another can be added afterwards.
-  const after = resolved.locator(".after-photos");
+  const after = assignedResolved.locator(".after-photos");
   await expect(after.locator("img")).toHaveCount(1);
   await after.locator('input[type="file"]').setInputFiles({ name: "after2.png", mimeType: "image/png", buffer: PNG });
   await expect(after.locator("img")).toHaveCount(2);
+
+  await signOut(page);
+  await signIn(page, ADMIN);
+  await page.goto("/incidents");
+  const adminResolved = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Resolved" }) });
+  const adminAfterPhotos = adminResolved.locator(".after-photos img");
+  await expect(adminAfterPhotos).toHaveCount(2);
+  await expect.poll(() => adminAfterPhotos.first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+
+  await signOut(page);
+  await signIn(page, SUPERADMIN);
+  await page.goto("/incidents");
+  const superadminResolved = page.locator(".kanban-col").filter({ has: page.getByRole("heading", { name: "Resolved" }) });
+  const superadminAfterPhotos = superadminResolved.locator(".after-photos img");
+  await expect(superadminAfterPhotos).toHaveCount(2);
+  await expect.poll(() => superadminAfterPhotos.first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 
   // Staff act on issues; they are not offered the report form.
   await expect(page.getByRole("link", { name: "Report issue" })).toHaveCount(0);
@@ -142,7 +164,9 @@ test("the reporter sees the resolution and what was done", async ({ page }) => {
   await expect(card).toContainText(`What was done: ${NOTE}`);
   await expect(card).toContainText("2 people reported this");
   await expect(card.locator(".after-photos")).toContainText("After the fix");
-  await expect(card.locator(".after-photos img")).toHaveCount(2);
+  const afterPhotos = card.locator(".after-photos img");
+  await expect(afterPhotos).toHaveCount(2);
+  await expect.poll(() => afterPhotos.first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 });
 
 test("an admin sees the activity in analytics; a dispatcher cannot open it", async ({ page }) => {

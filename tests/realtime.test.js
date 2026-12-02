@@ -178,6 +178,7 @@ describe('geohash rooms', () => {
 describe('Kanban sync + citizen notifications', () => {
   test('a status change reaches other dispatcher sessions and the reporting citizen', async () => {
     const actor = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const watcher = await connect((await makeUser('dispatcher')).token);
     await subscribe(watcher, BLR_BBOX);
 
@@ -188,11 +189,13 @@ describe('Kanban sync + citizen notifications', () => {
     const created = await report(citizen.auth, { subcategory: 'Pothole', location: SPOT });
     const id = created.body.issue._id;
 
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth).send({ assignedTo: String(actor.user._id) });
     const toWatcher = nextEvent(watcher, 'issue:updated');
     const toCitizen = nextEvent(citizenSocket, 'issue:updated');
     const toOutsider = nextEvent(outsider, 'issue:updated');
 
-    await request(app).patch(`/api/v1/issues/${id}`).set(actor.auth).send({ status: 'dispatched' });
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth).send({ status: 'dispatched' });
+    await request(app).patch(`/api/v1/issues/${id}`).set(admin.auth).send({ assignedTo: null });
 
     const w = await toWatcher;
     assert.equal(w.issue.status, 'dispatched');

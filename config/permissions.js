@@ -2,9 +2,9 @@
  * Role hierarchy and jurisdiction.
  *
  *   citizen     report issues anywhere; see only their own reports
- *   dispatcher  ONE state: monitor, dispatch and assign, undo a dispatch, resolve
- *   admin       ONE state: everything a dispatcher can do, plus close without
- *               dispatch, reopen, and manage that state's dispatchers
+ *   dispatcher  ONE state: monitor assigned issues, undo a dispatch or resolve with proof
+ *   admin       ONE state: assign dispatchers, dispatch, close without dispatch,
+ *               reopen, and manage that state's dispatchers
  *   superadmin  platform owner, ALL states: everything, plus issue admin invites
  *
  * Dispatchers and admins are scoped to `user.region` (e.g. "india/karnataka").
@@ -25,7 +25,6 @@ const ADMIN_TRANSITIONS = Object.freeze({
 const TRANSITIONS_BY_ROLE = Object.freeze({
   citizen: Object.freeze({}),
   dispatcher: Object.freeze({
-    open: ['dispatched'],
     dispatched: ['resolved', 'open'],
   }),
   admin: ADMIN_TRANSITIONS,

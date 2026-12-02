@@ -103,13 +103,17 @@ function Board() {
       setError(denial);
       return;
     }
+    if (status === "dispatched" && issue.assignedTo?.role !== "dispatcher") {
+      setError("Select a dispatcher in the Assigned field before dispatching this issue.");
+      return;
+    }
     // Resolving asks what was done first; the note goes to the reporters.
     if (status === "resolved") {
       setError(null);
       setResolving(issue);
       return;
     }
-    update(issue, moveBody(issue, status, user?._id));
+    update(issue, moveBody(status));
   };
 
   return (
@@ -127,7 +131,7 @@ function Board() {
           busy={busy === resolving._id}
           requirePhoto={user?.role === "dispatcher"}
           onCancel={() => setResolving(null)}
-          onConfirm={(note, photos) => update(resolving, moveBody(resolving, "resolved", user?._id, note), photos)}
+          onConfirm={(note, photos) => update(resolving, moveBody("resolved", note), photos)}
         />
       )}
 
@@ -187,22 +191,28 @@ function Board() {
                       <AfterPhotos issue={issue} busy={busy === issue._id} onAdd={(files) => update(issue, {}, files)} onError={setError} />
                     )}
 
-                    {status !== "resolved" && (
+                    {status !== "resolved" && permissions.canManageStaff && (
                       <label className="assign-row">
-                        <span>Assigned</span>
+                        <span>Assigned dispatcher</span>
                         <select
                           value={issue.assignedTo?._id || ""}
                           disabled={busy === issue._id}
                           onChange={(e) => update(issue, { assignedTo: e.target.value || null })}
                         >
                           <option value="">— unassigned —</option>
-                          {staff.map((s) => (
+                          {staff.filter((s) => s.role === "dispatcher" && (!issue.region || s.region === issue.region)).map((s) => (
                             <option key={s._id} value={s._id}>
-                              {s.name} ({s.role})
+                              {s.name}
                             </option>
                           ))}
                         </select>
                       </label>
+                    )}
+                    {status !== "resolved" && !permissions.canManageStaff && (
+                      <div className="assign-row">
+                        <span>Assigned dispatcher</span>
+                        <span>{issue.assignedTo?.name || "Not assigned"}</span>
+                      </div>
                     )}
 
                     <div className="card-actions">

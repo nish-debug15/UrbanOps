@@ -253,6 +253,7 @@ const updateIssue = async (issueId, { status, assignedTo, note, resolutionImages
   const reasons = [];
   const history = [];
   const resolving = status === 'resolved' && current.status !== 'resolved';
+  const dispatching = status === 'dispatched' && current.status !== 'dispatched';
   if (note !== undefined && !resolving) {
     throw new ServiceError(400, 'note can only be sent when resolving an issue');
   }
@@ -283,6 +284,21 @@ const updateIssue = async (issueId, { status, assignedTo, note, resolutionImages
         allowed: allowedTransitions(actor.role, current.status),
       });
     }
+    if (dispatching) {
+      const dispatcherId = assignedTo === undefined ? current.assignedTo : assignedTo;
+      if (!dispatcherId || !mongoose.isValidObjectId(String(dispatcherId))) {
+        throw new ServiceError(400, 'Assign a dispatcher before dispatching this issue');
+      }
+      const dispatcher = await User.findOne({ _id: dispatcherId, role: 'dispatcher', region: current.region }).select('_id').lean();
+      if (!dispatcher) throw new ServiceError(400, 'The assigned dispatcher must be from this state');
+    }
+    if (
+      actor.role === 'dispatcher' &&
+      current.status === 'dispatched' &&
+      String(current.assignedTo || '') !== String(actor._id)
+    ) {
+      throw new ServiceError(403, 'Only the assigned dispatcher can update this issue');
+    }
     if (resolving && actor.role === 'dispatcher' && !resolutionImages.length) {
       throw new ServiceError(400, 'A photo of the completed work is required before a dispatcher can resolve this issue');
     }
@@ -307,19 +323,23 @@ const updateIssue = async (issueId, { status, assignedTo, note, resolutionImages
   }
 
   if (assignedTo !== undefined) {
+    if (!['admin', 'superadmin'].includes(actor.role)) {
+      throw new ServiceError(403, 'Only an admin can assign an issue to a dispatcher');
+    }
     if (assignedTo === null || assignedTo === '') {
       set.assignedTo = null;
       history.push({ action: 'assignment', from: current.assignedTo ? String(current.assignedTo) : null, to: null, toName: null, ...by });
     } else {
       if (!mongoose.isValidObjectId(assignedTo)) throw new ServiceError(400, 'Invalid assignedTo id');
-      // Assignee must be staff of THIS issue's state (or a superadmin).
+      // An issue can only be assigned to a dispatcher from its own state.
       const assignee = await User.findOne({
         _id: assignedTo,
-        $or: [{ role: { $in: ['dispatcher', 'admin'] }, region: current.region }, { role: 'superadmin' }],
+        role: 'dispatcher',
+        region: current.region,
       })
         .select('name')
         .lean();
-      if (!assignee) throw new ServiceError(400, 'assignedTo must be a dispatcher or admin of this state');
+      if (!assignee) throw new ServiceError(400, 'assignedTo must be a dispatcher of this state');
       set.assignedTo = assignedTo;
       history.push({
         action: 'assignment',

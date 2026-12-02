@@ -220,8 +220,8 @@ All of these run on every push and pull request (`.github/workflows/ci.yml`). `n
 | Role | Scope | Created by |
 |---|---|---|
 | Citizen | Own reports | Self-registration |
-| Dispatcher | One state: dispatch, assign, undo a dispatch, resolve | Their state admin (temporary password, changed at first sign-in) |
-| Admin | One state: everything a dispatcher can do, plus close without dispatch, reopen, manage dispatchers, analytics | Invite code from the superadmin |
+| Dispatcher | One state: work assigned issues, resolve with a proof photo, or undo a dispatch | Their state admin (temporary password, changed at first sign-in) |
+| Admin | One state: assign dispatchers, dispatch issues, close without dispatch, reopen, manage dispatchers, analytics | Invite code from the superadmin |
 | Superadmin | All states | `npm run seed` on the server only |
 
 ### API overview

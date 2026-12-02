@@ -58,7 +58,7 @@ router.get('/dispatchers', requireRole('dispatcher', 'admin', 'superadmin'), asy
     const region = req.user.role === 'superadmin' ? req.query.region : req.user.region;
     if (isScopedRole(req.user.role) && !region) return bad(res, 'Your account has no state assigned', 403);
 
-    const filter = { role: { $in: ['dispatcher', 'admin'] } };
+    const filter = { role: 'dispatcher' };
     if (region) filter.region = region;
     const users = await User.find(filter).select('name email role region regionName').sort({ name: 1 }).lean();
     return res.json({ success: true, data: users });

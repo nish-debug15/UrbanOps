@@ -269,11 +269,21 @@ describe('PATCH /issues/:id — Kanban workflow', () => {
     assert.equal((await patch(citizen.auth, id, { status: 'dispatched' })).status, 403);
   });
 
-  test('dispatcher dispatches but needs a photo to resolve; admin can reopen', async () => {
+  test('admin dispatches to a chosen dispatcher; dispatcher needs a photo to resolve', async () => {
     const { dispatcher, id } = await setup();
     const admin = await makeUser('admin');
 
-    const d = await patch(dispatcher.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
+    const dispatcherDispatch = await patch(dispatcher.auth, id, {
+      status: 'dispatched',
+      assignedTo: String(dispatcher.user._id),
+    });
+    assert.equal(dispatcherDispatch.status, 403);
+
+    const unassigned = await patch(admin.auth, id, { status: 'dispatched' });
+    assert.equal(unassigned.status, 400);
+    assert.match(unassigned.body.error, /assign a dispatcher/i);
+
+    const d = await patch(admin.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
     assert.equal(d.status, 200);
     assert.equal(d.body.issue.status, 'dispatched');
     assert.equal(d.body.issue.assignedTo.email, dispatcher.user.email);
@@ -304,12 +314,14 @@ describe('PATCH /issues/:id — Kanban workflow', () => {
     assert.equal((await patch(dispatcher.auth, id, {})).status, 400);
   });
 
-  test('can only assign to staff; unassign with null', async () => {
+  test('only admins assign issues to same-state dispatchers', async () => {
     const { citizen, dispatcher, id } = await setup();
-    assert.equal((await patch(dispatcher.auth, id, { assignedTo: String(citizen.user._id) })).status, 400);
-    assert.equal((await patch(dispatcher.auth, id, { assignedTo: 'nope' })).status, 400);
-    await patch(dispatcher.auth, id, { assignedTo: String(dispatcher.user._id) });
-    const un = await patch(dispatcher.auth, id, { assignedTo: null });
+    const admin = await makeUser('admin');
+    assert.equal((await patch(admin.auth, id, { assignedTo: String(citizen.user._id) })).status, 400);
+    assert.equal((await patch(admin.auth, id, { assignedTo: 'nope' })).status, 400);
+    assert.equal((await patch(dispatcher.auth, id, { assignedTo: String(dispatcher.user._id) })).status, 403);
+    await patch(admin.auth, id, { assignedTo: String(dispatcher.user._id) });
+    const un = await patch(admin.auth, id, { assignedTo: null });
     assert.equal(un.body.issue.assignedTo, null);
   });
 
@@ -333,7 +345,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
 
     const denied = await patch(dispatcher.auth, id, { status: 'resolved' });
     assert.equal(denied.status, 403);
-    assert.deepEqual(denied.body.details.allowed, ['dispatched'], 'tells the dispatcher what they can do');
+    assert.deepEqual(denied.body.details.allowed, [], 'dispatchers cannot dispatch or close open issues');
 
     const ok = await patch(admin.auth, id, { status: 'resolved' });
     assert.equal(ok.status, 200);
@@ -343,7 +355,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
     const dispatcher = await makeUser('dispatcher');
     const admin = await makeUser('admin');
     const id = await freshIssue();
-    await patch(dispatcher.auth, id, { status: 'dispatched' });
+    await patch(admin.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
     await patch(admin.auth, id, { status: 'resolved' });
 
     assert.equal((await patch(dispatcher.auth, id, { status: 'open' })).status, 403);
@@ -352,8 +364,9 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
 
   test('dispatcher can undo a dispatch (dispatched → open)', async () => {
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const id = await freshIssue();
-    await patch(dispatcher.auth, id, { status: 'dispatched' });
+    await patch(admin.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
     const undo = await patch(dispatcher.auth, id, { status: 'open' });
     assert.equal(undo.status, 200);
     assert.equal(undo.body.issue.status, 'open');
@@ -364,27 +377,29 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
     const admin = await makeUser('admin');
     const id = await freshIssue();
 
-    await patch(dispatcher.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
+    await patch(admin.auth, id, { assignedTo: String(dispatcher.user._id) });
+    await patch(admin.auth, id, { status: 'dispatched' });
     await patch(admin.auth, id, { status: 'resolved' });
     await patch(admin.auth, id, { status: 'open' });
 
     const res = await request(app).get(`/api/v1/issues/${id}`).set(admin.auth);
     const h = res.body.issue.history.map((e) => `${e.action}:${e.from}->${e.to}:${e.byRole}`);
     assert.deepEqual(h, [
-      'status:open->dispatched:dispatcher',
-      `assignment:null->${dispatcher.user._id}:dispatcher`,
+      `assignment:null->${dispatcher.user._id}:admin`,
+      'status:open->dispatched:admin',
       'status:dispatched->resolved:admin',
       'status:resolved->open:admin',
     ]);
-    assert.equal(res.body.issue.history[1].toName, dispatcher.user.name);
+    assert.equal(res.body.issue.history[0].toName, dispatcher.user.name);
     assert.ok(res.body.issue.history.every((e) => e.byName && e.at));
   });
 
   test('citizens never see the staff history of their own report', async () => {
     const citizen = await makeUser();
     const dispatcher = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
     const id = (await report(citizen.auth, leak())).body.issue._id;
-    await patch(dispatcher.auth, id, { status: 'dispatched' });
+    await patch(admin.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
 
     const own = await request(app).get(`/api/v1/issues/${id}`).set(citizen.auth);
     assert.equal(own.status, 200);
@@ -395,7 +410,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
   test('login and /me tell the UI what each role may do', async () => {
     const { auth } = await makeUser('dispatcher');
     const me = await request(app).get('/api/v1/auth/me').set(auth);
-    assert.deepEqual(me.body.permissions.transitions, { open: ['dispatched'], dispatched: ['resolved', 'open'] });
+    assert.deepEqual(me.body.permissions.transitions, { dispatched: ['resolved', 'open'] });
     assert.equal(me.body.permissions.canViewAllIssues, true);
     assert.equal(me.body.permissions.canManageStaff, false);
     assert.equal(me.body.permissions.canInviteAdmins, false);
@@ -413,16 +428,16 @@ describe('GET /issues/stats', () => {
     const a = await makeUser();
     const b = await makeUser();
     const { auth, user } = await makeUser('dispatcher');
+    const admin = await makeUser('admin');
 
     const leakIssue = await report(a.auth, leak());
     await report(b.auth, leak()); // merged
     const pothole = await report(a.auth, { subcategory: 'Pothole', location: SPOT });
     await report(a.auth, { subcategory: 'Graffiti', location: { lat: 13.0, lng: 77.7 } });
 
-    await request(app).patch(`/api/v1/issues/${leakIssue.body.issue._id}`).set(auth)
+    await request(app).patch(`/api/v1/issues/${leakIssue.body.issue._id}`).set(admin.auth)
       .send({ status: 'dispatched', assignedTo: String(user._id) });
     // Closing an open issue directly is an admin action.
-    const admin = await makeUser('admin');
     await request(app).patch(`/api/v1/issues/${pothole.body.issue._id}`).set(admin.auth).send({ status: 'resolved' });
 
     assert.equal((await request(app).get('/api/v1/issues/stats').set(a.auth)).status, 403);
