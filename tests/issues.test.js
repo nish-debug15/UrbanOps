@@ -269,7 +269,7 @@ describe('PATCH /issues/:id — Kanban workflow', () => {
     assert.equal((await patch(citizen.auth, id, { status: 'dispatched' })).status, 403);
   });
 
-  test('dispatcher: open → dispatched (with assignee) → resolved sets resolvedAt; admin reopen clears it', async () => {
+  test('dispatcher dispatches but needs a photo to resolve; admin can reopen', async () => {
     const { dispatcher, id } = await setup();
     const admin = await makeUser('admin');
 
@@ -279,8 +279,14 @@ describe('PATCH /issues/:id — Kanban workflow', () => {
     assert.equal(d.body.issue.assignedTo.email, dispatcher.user.email);
 
     const r = await patch(dispatcher.auth, id, { status: 'resolved' });
-    assert.equal(r.body.issue.status, 'resolved');
-    assert.ok(r.body.issue.resolvedAt);
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /photo.*required/i);
+    assert.equal((await Issue.findById(id).lean()).status, 'dispatched');
+
+    const resolved = await patch(admin.auth, id, { status: 'resolved' });
+    assert.equal(resolved.status, 200);
+    assert.equal(resolved.body.issue.status, 'resolved');
+    assert.ok(resolved.body.issue.resolvedAt);
 
     const o = await patch(admin.auth, id, { status: 'open' });
     assert.equal(o.body.issue.status, 'open');
@@ -338,7 +344,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
     const admin = await makeUser('admin');
     const id = await freshIssue();
     await patch(dispatcher.auth, id, { status: 'dispatched' });
-    await patch(dispatcher.auth, id, { status: 'resolved' });
+    await patch(admin.auth, id, { status: 'resolved' });
 
     assert.equal((await patch(dispatcher.auth, id, { status: 'open' })).status, 403);
     assert.equal((await patch(admin.auth, id, { status: 'open' })).status, 200);
@@ -359,7 +365,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
     const id = await freshIssue();
 
     await patch(dispatcher.auth, id, { status: 'dispatched', assignedTo: String(dispatcher.user._id) });
-    await patch(dispatcher.auth, id, { status: 'resolved' });
+    await patch(admin.auth, id, { status: 'resolved' });
     await patch(admin.auth, id, { status: 'open' });
 
     const res = await request(app).get(`/api/v1/issues/${id}`).set(admin.auth);
@@ -367,7 +373,7 @@ describe('role hierarchy (citizen < dispatcher < admin)', () => {
     assert.deepEqual(h, [
       'status:open->dispatched:dispatcher',
       `assignment:null->${dispatcher.user._id}:dispatcher`,
-      'status:dispatched->resolved:dispatcher',
+      'status:dispatched->resolved:admin',
       'status:resolved->open:admin',
     ]);
     assert.equal(res.body.issue.history[1].toName, dispatcher.user.name);
