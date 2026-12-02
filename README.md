@@ -1,137 +1,97 @@
 # UrbanOps
 
-Real-time city infrastructure command center. Extends **UrbanLens** (prior semester's citizen-facing mobile reporting app) with a full MERN backend, geospatial deduplication, live dispatch dashboard, and role-gated web clients.
+Real-time city infrastructure command center. Extends **UrbanLens** (prior semester's citizen-facing reporting app) with an Express.js + Socket.io backend, 100 m geospatial deduplication, formula-based severity scoring, multi-state regional jurisdiction, 4-tier RBAC, and a role-gated Next.js operations client.
 
 ## Problem
 
-UrbanLens lets citizens report issues (potholes, leaks, hazards) via photo + GPS. At scale, the same issue gets reported dozens of times, flooding the city's system with duplicate tickets and no way to prioritize.
+UrbanLens lets citizens report issues (potholes, leaks, hazards) via GPS. At scale, the same physical issue gets reported dozens of times, flooding the city's queue with duplicate tickets, no prioritization, no live visibility, and no structured resolution workflow.
 
 ## Solution
 
-UrbanOps sits between citizen reports and city dispatchers:
+UrbanOps sits between citizen reports and municipal dispatchers:
 
-1. **Dedup** — new reports are checked against existing open issues within 100m using the same category. Duplicates increment a counter instead of creating new tickets.
-2. **Severity scoring** — each issue gets a score based on category weight, duplicate count, and time decay, so stale or low-impact issues naturally rank lower.
-3. **Live dashboard** — dispatchers see new/updated issues instantly via WebSocket, segmented by geohash room (no GeoJSON ward-boundary dependency).
-4. **Kanban workflow** — issues move Open → Dispatched → Resolved. No routing/VRP solver in v1 (explicitly scoped out — see PRD).
+1. **Geospatial Deduplication** — incoming reports are checked against existing unresolved issues within 100 m of the same category (`$geoNear` + per-category mutex lock). Unique reporters increment `duplicateCount` instead of creating duplicate tickets.
+2. **Severity Scoring & Decay** — each issue is scored via `max(baseWeight, baseWeight + (duplicateCount × 5) − (hoursSinceLastReport × 0.5))`, computed live on read and refreshed by a background decay ticker.
+3. **Geohash-5 Live Rooms** — dispatchers receive real-time `issue:created` and `issue:updated` events over Socket.io segmented by their visible map bounding box (`gh:<cell>`), with zero global broadcast overhead.
+4. **Kanban Workflow & Audit Trail** — staff transition issues across `Open → Dispatched → Resolved` with conditional conflict checks (`409` on concurrent edits) and per-issue action history.
+5. **Multi-State Jurisdiction & 4-Tier RBAC** — `citizen < dispatcher < admin < superadmin`, with automated state resolution via cached OpenStreetMap Nominatim reverse geocoding, expiring single-use State Admin invite tokens, and forced first-login password resets for newly onboarded dispatchers.
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    subgraph Clients["CLIENTS"]
-        direction LR
-        Admin["Admin dashboard<br>Next.js: role-gated<br>dispatcher live map"]
-        Web["Web portal<br>Next.js: citizen report +<br>track"]
-        Mobile["Mobile app<br>React Native"]
-    end
+![UrbanOps Production System Architecture](./urbanops-system-design.png)
 
-    subgraph Notes[" "]
-        direction TB
-        Note1["All clients talk only to the<br>API, never directly to DB,<br>storage, or AI service."]
-        Note2["Stretch scope — cut first<br>if behind schedule."]
-    end
-
-    API["API LAYER<br>Express.js API server<br><br>Auth — JWT/bcrypt<br>Issue service — CRUD + geospatial dedup<br>Severity engine — weight + decay formula<br>Live update service — Socket.io + geohash rooms<br>Analytics service"]
-
-    subgraph Downstream["DOWNSTREAM"]
-        direction LR
-        AI["Python AI service<br>YOLO detection + face/<br>plate masking<br>STRETCH / OPTIONAL"]
-        Mongo["MongoDB Atlas<br>users, issues, 2dsphere<br>geo index"]
-        S3["AWS S3<br>original + masked images"]
-    end
-
-    Admin --> API
-    Web --> API
-    Mobile --> API
-
-    API --> AI
-    API --> Mongo
-    API --> S3
-
-    %% Styling to match the diagram
-    style Admin fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#333
-    style Web fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#333
-    style Mobile fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#333
-
-    style Note1 fill:#f8fafc,stroke:#64748b,stroke-width:2px,color:#333
-    style Note2 fill:#fffbeb,stroke:#f59e0b,stroke-width:2px,color:#333
-
-    style API fill:#f3e8ff,stroke:#8b5cf6,stroke-width:2px,color:#333
-
-    style AI fill:#fef2f2,stroke:#ef4444,stroke-width:2px,stroke-dasharray: 5 5,color:#333
-    style Mongo fill:#f0fdf4,stroke:#22c55e,stroke-width:2px,color:#333
-    style S3 fill:#fffbeb,stroke:#f59e0b,stroke-width:2px,color:#333
-```
+All web clients talk exclusively to the Express.js REST and Socket.io API — never directly to MongoDB or external services.
 
 ## Tech Stack
 
-- **Frontend:** React Native (mobile), Next.js (web portal + admin dashboard)
-- **Backend:** Node.js, Express.js
-- **Database:** MongoDB Atlas (2dsphere geospatial index)
-- **Real-time:** Socket.io (geohash-keyed rooms)
-- **Storage:** AWS S3
-- **Stretch:** Python (YOLO photo masking)
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Leaflet + `leaflet.markercluster`, `socket.io-client`
+- **Backend:** Node.js 20, Express.js 4, Socket.io 4, Mongoose 8, JWT (`jsonwebtoken`), `bcryptjs`, `ngeohash`, `express-rate-limit`, Nodemailer
+- **Database:** MongoDB Atlas (`2dsphere` geospatial index, `geohash` index, compound `{ status, severityScore }` & `{ reporterIds, updatedAt }` indexes, TTL on invites)
+- **External Services:** OpenStreetMap Nominatim reverse geocoding (1 req/s serialized queue, cached per Geohash-4 cell)
+- **Testing:** Node.js native test runner (`node --test`), **100 automated tests passing across 18 suites**
+- **Cloud Deployment:** AWS Amplify (frontend), AWS EC2 `t3.small` + Nginx + Let's Encrypt TLS + PM2 (backend), MongoDB Atlas `ap-south-1` (database)
 
 ## Core Modules
 
 | Module | Responsibility |
 |---|---|
-| Auth service | JWT + bcrypt, role-based access (citizen / dispatcher / admin) |
-| Issue service | CRUD, `$geoNear` + category dedup |
-| Severity engine | `baseWeight + (duplicateCount × multiplier) − (hoursSinceLastReport × decayRate)` |
-| Live update service | Socket.io, geohash-prefix rooms |
-| Analytics service | Category breakdowns |
-| AI masking (stretch) | Separate Python service, YOLO detection + masking |
+| Auth & RBAC (`routes/auth.js`, `config/permissions.js`) | JWT + bcrypt, 4-tier role hierarchy (`citizen`, `dispatcher`, `admin`, `superadmin`), state-admin invite acceptance |
+| Issue service (`services/issues.js`) | `$geoNear` 100 m dedup, keyed per-category mutex, Kanban transitions, audit history |
+| Severity & decay (`services/severity.js`, `services/decay.js`) | Deterministic severity formula + periodic `updateMany` decay refresh |
+| Regions (`services/regions.js`) | Rate-limited Nominatim state resolution cached per Geohash-4 cell (`unassigned` fallback) |
+| Invites & Mailer (`services/invites.js`, `services/mailer.js`) | Single-use hashed invite tokens + SMTP / Ethereal email delivery |
+| Live update service (`realtime/socket.js`) | Authenticated Socket.io with Geohash-5 bbox rooms and personal citizen rooms |
 
 ## Running Locally
 
-Requires Node 20+ and MongoDB (local `mongodb://127.0.0.1:27017` or an Atlas URI).
+Requires Node.js 20+ and MongoDB (local `mongodb://127.0.0.1:27017` or a MongoDB Atlas URI).
 
 ```bash
 # 1. Backend (repo root)
 npm install
-cp .env.example .env          # set JWT_SECRET; change PORT if 5000 is taken
-npm run seed                  # creates admin@urbanops.local / dispatcher@urbanops.local
+cp .env.example .env          # set JWT_SECRET and MONGO_URI; change PORT if 5000 is taken
+npm run seed                  # seeds initial role accounts (uses SEED_* env vars in production)
 npm run dev                   # API + Socket.io on http://localhost:5000
 
 # 2. Frontend (new terminal)
 cd frontend
 npm install
-cp .env.example .env.local    # NEXT_PUBLIC_API_URL must match the backend port
+cp .env.example .env.local    # set NEXT_PUBLIC_API_URL=http://localhost:5000
 npm run dev                   # http://localhost:3000
 ```
 
-Sign in at `http://localhost:3000/login`:
+Other commands (repo root):
+- `npm test` — runs all 100 automated backend tests against a dedicated `urbanops_test` database.
+- `npm run demo` — runs an end-to-end CLI walkthrough of citizen signup, 100 m deduplication, severity scoring, Kanban dispatch, and stats.
 
-| Account | Password | Sees |
-|---|---|---|
-| `dispatcher@urbanops.local` | `dispatch12345` | Dashboard, Kanban board, live map |
-| `admin@urbanops.local` | `admin12345` | Same as dispatcher + user management API |
-| Register a new account | — | Citizen: report an issue, track "My reports" |
-
-Other commands (repo root): `npm test` runs the backend test suite against a throwaway `urbanops_test` database; `npm run demo` walks through the dedup/severity flow against a running server.
-
-### API overview
+### API Overview
 
 | Method | Path | Access |
 |---|---|---|
-| POST | `/api/v1/auth/register`, `/api/v1/auth/login` | Public |
-| GET | `/api/v1/auth/me` | Signed in |
-| POST | `/api/v1/issues` | Signed in: submit report (dedup + severity) |
-| GET | `/api/v1/issues`, `/api/v1/issues/mine`, `/api/v1/issues/:id` | Signed in (citizens get a public view) |
-| PATCH | `/api/v1/issues/:id` | Dispatcher/admin: status + assignee |
-| GET | `/api/v1/issues/stats` | Dispatcher/admin |
-| GET/PATCH | `/api/v1/users`, `/api/v1/users/:id/role` | Admin |
+| `GET` | `/api/health` | Public (reports server uptime & MongoDB status) |
+| `POST` | `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/accept-invite` | Public |
+| `GET` | `/api/v1/auth/me` | Signed in |
+| `POST` | `/api/v1/issues` | Signed in: submit report (100 m dedup + severity + state lookup) |
+| `GET` | `/api/v1/issues`, `/api/v1/issues/mine`, `/api/v1/issues/:id` | Signed in (state-scoped for staff; public view for citizens) |
+| `PATCH` | `/api/v1/issues/:id` | Staff: Kanban status transitions + crew assignment |
+| `GET` | `/api/v1/issues/stats` | Staff: state-scoped dashboard metrics |
+| `GET/POST/PATCH` | `/api/v1/users` | Admin / Superadmin: state staff management |
+| `GET/POST/DELETE` | `/api/v1/invites` | Superadmin: State Admin invite tokens |
 
-Live updates: connect Socket.io with `auth: { token }`; staff emit `subscribe` with a `bbox` and receive `issue:created` / `issue:updated` for geohash cells in that area only. Citizens receive updates for issues they reported.
+Live updates: connect Socket.io with `auth: { token }`; staff emit `subscribe` with a `bbox` and receive `issue:created` / `issue:updated` for Geohash-5 cells in that area only. Citizens receive updates for issues they reported.
 
-## Explicit Scope Cuts
+## Deployment (AWS + MongoDB Atlas)
 
-- **No multi-stop routing / VRP solver.** NP-hard, out of scope for a 12–15 week semester project. Kanban board replaces it. Production version would integrate OSRM/Google Directions API.
-- **No ward-boundary WebSocket rooms.** Geohash prefix used instead to avoid a GeoJSON boundary-data dependency.
-- **AI photo masking is stretch scope**, cut first if behind schedule.
+- **Frontend:** AWS Amplify (`frontend/` monorepo root, `NEXT_PUBLIC_API_URL` configured at build time)
+- **Backend:** AWS EC2 (Ubuntu 24.04, `t3.small`) running `server.js` via PM2 behind Nginx with Let's Encrypt HTTPS/WSS (`TRUST_PROXY=1`)
+- **Database:** MongoDB Atlas (AWS `ap-south-1`)
+
+## Explicit Scope Cuts (PRD)
+
+- **No multi-stop routing / VRP solver** in v1 (NP-hard; Kanban dispatching replaces it; OSRM/Google Directions planned for future work).
+- **No ward-boundary WebSocket rooms** (Geohash-5 prefixes remove external GeoJSON boundary dependencies).
+- **AWS S3 photo uploads & Python YOLO photo masking** are scoped out of v1.
 
 ## Team
 
-1RUA24SCS0068 Nishit Patel · 1RUA24SCS0072 Pragun Lal Shrestha · 1RUA24SCS0077 Pranav Adhikari · 1RUA24SCS0118 Unique Bhakta Shrestha . 1RUA24SCS0099 Sameera Simha Jayasimha
+1RUA24SCS0068 Nishit Patel · 1RUA24SCS0072 Pragun Lal Shrestha · 1RUA24SCS0077 Pranav Adhikari · 1RUA24SCS0118 Unique Bhakta Shrestha · 1RUA24SCS0099 Sameera Simha Jayasimha
